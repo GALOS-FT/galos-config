@@ -1,0 +1,111 @@
+# Los SECRETOS de galos-auth en qa, traídos de Vault (fase 4, ADR 0014).
+#
+# Aquí NO hay ningún secreto: solo DÓNDE están en Vault y CÓMO se llaman en Kubernetes.
+# Quien los lee y los escribe es el Vault Secrets Operator (VSO), que vive en su propio namespace.
+#
+#   Vault                                      →  Secret de Kubernetes      →  quién lo usa
+#   galos/qa/ghcr      (KV, fijo)              ghcr-pull                    Kubernetes, para bajar la imagen
+#   galos/qa/llave     (KV, fijo)              galos-auth-llave             el servicio, para firmar tokens
+#   galos/qa/postgres  (KV, fijo)              galos-auth-db                PostgreSQL, solo al crear su disco
+#   database/creds/galos-auth-qa (TEMPORAL)    galos-auth-db-app            el servicio, para entrar en la base
+#
+# Este archivo es igual en los 3 entornos salvo la palabra "qa" (cada uno lee SOLO lo suyo: la
+# política de Vault galos-auth-qa no le deja leer lo de los demás).
+---
+# 1. La IDENTIDAD con la que el operador entra en Vault en nombre de este entorno. No tiene permisos en
+#    Kubernetes: solo sirve para que Vault compruebe «soy galos-vault, del namespace galos-qa».
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: galos-vault
+---
+# 2. CÓMO se entra en Vault: con la entrada "kubernetes" y el rol galos-auth-qa (vault/configurar-vault.sh).
+#    La dirección de Vault no está aquí: la pone el operador para todos (defaultVaultConnection).
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultAuth
+metadata:
+  name: galos-vault
+spec:
+  method: kubernetes
+  mount: kubernetes
+  kubernetes:
+    role: galos-auth-qa
+    serviceAccount: galos-vault
+    audiences: [vault]                 # el token se pide "para Vault": no vale para otra cosa
+---
+# 3. La llave de firma. Se comprueba cada 5 minutos: si cambia en Vault, cambia el Secret.
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultStaticSecret
+metadata:
+  name: galos-auth-llave
+spec:
+  vaultAuthRef: galos-vault
+  mount: galos
+  type: kv-v2
+  path: qa/llave
+  refreshAfter: 5m
+  destination:
+    name: galos-auth-llave             # el MISMO nombre que en la fase 3: el Deployment no cambia
+    create: true
+    overwrite: true                    # adopta el Secret que creó el script de la fase 3
+---
+# 4. La contraseña del ADMINISTRADOR de la base. Solo la usa PostgreSQL al crear su disco la primera vez.
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultStaticSecret
+metadata:
+  name: galos-auth-db
+spec:
+  vaultAuthRef: galos-vault
+  mount: galos
+  type: kv-v2
+  path: qa/postgres
+  refreshAfter: 5m
+  destination:
+    name: galos-auth-db
+    create: true
+    overwrite: true
+---
+# 5. El acceso a GHCR. En Vault están usuario y token; Kubernetes necesita un Secret de tipo
+#    dockerconfigjson. La "transformación" arma ese JSON con una plantilla (Go templates + sprig).
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultStaticSecret
+metadata:
+  name: ghcr-pull
+spec:
+  vaultAuthRef: galos-vault
+  mount: galos
+  type: kv-v2
+  path: qa/ghcr
+  refreshAfter: 5m
+  destination:
+    name: ghcr-pull
+    create: true
+    overwrite: true
+    type: kubernetes.io/dockerconfigjson
+    transformation:
+      excludeRaw: true                 # no copiar los campos sueltos (username, token)…
+      excludes: [".*"]
+      templates:                       # …sino solo este, armado con ellos
+        .dockerconfigjson:
+          text: |-
+            {{- $u := get .Secrets "username" -}}{{- $t := get .Secrets "token" -}}
+            {"auths":{"ghcr.io":{"username":"{{ $u }}","password":"{{ $t }}","auth":"{{ printf "%s:%s" $u $t | b64enc }}"}}}
+---
+# 6. El usuario TEMPORAL de la base para el servicio. Vault lo crea al pedirlo, dura 1 h y el operador
+#    lo renueva antes de que caduque (al 67 %). Al llegar al máximo (24 h) ya no se puede renovar: el
+#    operador pide uno NUEVO y reinicia el Deployment (con apagado ordenado, sin cortes) para que lo use.
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultDynamicSecret
+metadata:
+  name: galos-auth-db-app
+spec:
+  vaultAuthRef: galos-vault
+  mount: database
+  path: creds/galos-auth-qa
+  renewalPercent: 67
+  destination:
+    name: galos-auth-db-app            # claves "username" y "password"
+    create: true
+  rolloutRestartTargets:
+    - kind: Deployment
+      name: galos-auth

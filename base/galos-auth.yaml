@@ -19,7 +19,7 @@ spec:
         app.kubernetes.io/name: galos-auth
     spec:
       # La imagen es PRIVADA (ADR 0011): Kubernetes entra en GHCR con este Secret (token read:packages).
-      # Lo crea galos-gitops/k8s/crear-secretos.sh. Si falta o caduca: ImagePullBackOff.
+      # Lo escribe el Vault Secrets Operator desde Vault (fase 4). Si falta o caduca: ImagePullBackOff.
       imagePullSecrets:
         - name: ghcr-pull
 
@@ -69,12 +69,18 @@ spec:
           env:
             - name: QUARKUS_DATASOURCE_JDBC_URL
               value: jdbc:postgresql://postgres:5432/auth     # "postgres" = el Service de postgres.yaml, en el mismo namespace
+            # Usuario y contraseña TEMPORALES (fase 4): los crea Vault, duran 1 h y el operador los
+            # renueva; al cambiar, reinicia este Deployment (entornos/<entorno>/vault.yaml). El servicio ya
+            # no conoce la contraseña del administrador de la base: si se filtra la suya, caduca sola.
             - name: QUARKUS_DATASOURCE_USERNAME
-              value: auth
+              valueFrom:
+                secretKeyRef:
+                  name: galos-auth-db-app
+                  key: username
             - name: QUARKUS_DATASOURCE_PASSWORD
               valueFrom:
                 secretKeyRef:
-                  name: galos-auth-db
+                  name: galos-auth-db-app
                   key: password
             - name: GALOS_TOKEN_LLAVE_PRIVADA
               value: /llaves/firma.pem                       # el archivo montado más abajo
@@ -121,7 +127,7 @@ spec:
       volumes:
         - name: llave
           secret:
-            secretName: galos-auth-llave   # la llave de firma: la crea crear-secretos.sh, fuera de git
+            secretName: galos-auth-llave   # la llave de firma: la trae Vault (fase 4), nunca está en git
             defaultMode: 0440              # lectura para el dueño y el GRUPO (185, por fsGroup); nada para los demás
         - name: tmp
           emptyDir: {}                     # una carpeta vacía que vive lo que vive el Pod
