@@ -6,7 +6,7 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
-namespace: galos-prod                # en qué namespace se despliega todo
+namespace: galos-qa                  # en qué namespace se despliega todo
 
 resources:
   - ../base
@@ -20,7 +20,7 @@ images:
 # Cuántas copias del servicio.
 replicas:
   - name: galos-auth
-    count: 2
+    count: 1
 
 # El ConfigMap con la configuración no secreta, armado desde valores.env.
 # Kustomize le añade al nombre una HUELLA de su contenido (galos-auth-config-7h2k9…): si cambia un
@@ -33,4 +33,4 @@ configMapGenerator:
 # Una etiqueta para saber de qué entorno es cada objeto (sin tocar los selectores de los Deployments).
 labels:
   - pairs:
-      galos-ft.dev/entorno: prod
+      galos-ft.dev/entorno: qa
