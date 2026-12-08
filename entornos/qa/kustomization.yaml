@@ -15,6 +15,7 @@ namespace: galos-qa                       # en qué namespace se despliega todo
 
 resources:
   - ../../base                       # lo común; ahí está también la versión de la imagen
+  - vault.yaml                       # sus secretos, traídos de Vault (fase 4, ADR 0014)
 
 # Cuántas copias del servicio.
 replicas:
