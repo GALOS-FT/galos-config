@@ -9,7 +9,7 @@ metadata:
   labels:
     app.kubernetes.io/name: galos-auth
 spec:
-  replicas: 1                        # cada entorno lo cambia en entorno/kustomization.yaml
+  replicas: 1                        # cada entorno lo cambia en entornos/<entorno>/kustomization.yaml
   selector:
     matchLabels:
       app.kubernetes.io/name: galos-auth
