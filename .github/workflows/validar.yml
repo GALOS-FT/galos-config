@@ -28,21 +28,35 @@ jobs:
           echo "b08f96b43904747897fe569b3c51056b00ddfc67847f6db1bf9fe0c9583a2d26  kubectl" | sha256sum -c
           sudo install -m 0755 kubectl /usr/local/bin/kubectl
 
-      # Armar el YAML final del entorno. Si algo está mal escrito, falla aquí.
-      - name: Armar el entorno (kustomize)
-        run: kubectl kustomize entorno > todo.yaml
+      # Armar el YAML final de CADA entorno (dev, qa y prod: están en todas las ramas, ADR 0013).
+      # Si algo está mal escrito en cualquiera de los tres, falla aquí.
+      - name: Armar los entornos (kustomize)
+        run: |
+          set -e
+          for e in dev qa prod; do
+            kubectl kustomize "entornos/$e" > "$e.yaml"
+            echo "✅ entornos/$e se arma bien"
+          done
 
-      # Reglas propias, que un YAML válido no garantiza:
+      # Reglas propias, que un YAML válido no garantiza, comprobadas en los tres entornos:
       - name: Comprobar las reglas de GALOS-FT
         run: |
           set -e
-          # 1. La imagen siempre con tag sha-… (inmutable, ADR 0010), nunca SNAPSHOT ni latest.
-          grep -E "image: ghcr.io/galos-ft/.+:sha-[0-9a-f]{7}$" todo.yaml || { echo "❌ La imagen debe usar un tag sha-…"; exit 1; }
-          # 2. Ningún secreto en el repo: no se permiten objetos Secret (van fuera de git, ADR 0010).
-          if grep -qE "^kind: Secret$" todo.yaml; then echo "❌ Hay un Secret en el repo"; exit 1; fi
-          echo "✅ Reglas cumplidas"
+          for e in dev qa prod; do
+            # 1. La imagen siempre con tag sha-… (inmutable, ADR 0010), nunca SNAPSHOT ni latest.
+            grep -qE "image: ghcr.io/galos-ft/.+:sha-[0-9a-f]{7}$" "$e.yaml" || { echo "❌ $e: la imagen debe usar un tag sha-…"; exit 1; }
+            # 2. Ningún secreto en el repo: no se permiten objetos Secret (van fuera de git, ADR 0010).
+            if grep -qE "^kind: Secret$" "$e.yaml"; then echo "❌ $e: hay un Secret en el repo"; exit 1; fi
+            # 3. Cada entorno en SU namespace: un error aquí desplegaría en el entorno equivocado.
+            [ "$(grep -E '^  namespace: ' "$e.yaml" | sort -u)" = "  namespace: galos-$e" ] || { echo "❌ $e: no todo va al namespace galos-$e"; exit 1; }
+          done
+          echo "✅ Reglas cumplidas en dev, qa y prod"
 
       - name: Resumen
         run: |
-          echo "### Objetos que se desplegarían" >> "$GITHUB_STEP_SUMMARY"
-          grep -E "^kind:" todo.yaml | sort | uniq -c >> "$GITHUB_STEP_SUMMARY"
+          echo "### Versión de la imagen en esta rama" >> "$GITHUB_STEP_SUMMARY"
+          grep -oE "galos-auth-service:sha-[0-9a-f]{7}" dev.yaml | sort -u >> "$GITHUB_STEP_SUMMARY"
+          for e in dev qa prod; do
+            echo "### Objetos de $e" >> "$GITHUB_STEP_SUMMARY"
+            grep -E "^kind:" "$e.yaml" | sort | uniq -c >> "$GITHUB_STEP_SUMMARY"
+          done
