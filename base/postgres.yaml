@@ -36,7 +36,7 @@ spec:
             - name: POSTGRES_PASSWORD
               valueFrom:
                 secretKeyRef:
-                  name: galos-auth-db        # el MISMO Secret que usa el servicio: así coinciden
+                  name: galos-auth-db        # la del ADMINISTRADOR, desde Vault (fase 4). Solo se lee al crear el disco
                   key: password
           readinessProbe:                    # ¿acepta conexiones? pg_isready es la herramienta de PostgreSQL para eso
             exec:
