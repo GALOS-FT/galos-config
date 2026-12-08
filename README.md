@@ -1,37 +1,45 @@
 # galos-config
 
-**La configuración de despliegue de GALOS-FT**, con **una rama por entorno** (ADR 0005 y 0010). Argo CD lee cada rama y despliega lo que dice en su namespace.
+**La configuración de despliegue de GALOS-FT**, con **una rama por entorno** (ADR 0005, 0010 y 0013). Argo CD lee cada rama y despliega lo que dice en su namespace.
 
-| Rama | Entorno | Namespace | Sincronización de Argo CD |
-|---|---|---|---|
-| `pre-develop` | Desarrollo | `galos-dev` | **Automática** |
-| `develop` | QA | `galos-qa` | Manual (*Sync*) |
-| `master` | Producción | `galos-prod` | Manual (*Sync*) |
+| Rama | Entorno | Carpeta que lee Argo CD | Namespace | Sincronización |
+|---|---|---|---|---|
+| `pre-develop` | Desarrollo | `entornos/dev` | `galos-dev` | **Automática** |
+| `develop` | QA | `entornos/qa` | `galos-qa` | Manual (*Sync*) |
+| `master` | Producción | `entornos/prod` | `galos-prod` | Manual (*Sync*) |
 
 ## Qué hay
 
+**Las tres ramas tienen los mismos archivos.** Lo único que cambia entre ellas es lo que se está promoviendo (ADR 0013).
+
 ```text
-base/                  lo IGUAL en los 3 entornos
-  galos-auth.yaml        el servicio de token: Deployment (sondas, recursos, seguridad) + Service
-  postgres.yaml          su base de laboratorio: StatefulSet + Service
-entorno/               lo PROPIO de esta rama
-  kustomization.yaml     namespace, versión de la imagen (sha-…) y réplicas
-  valores.env            la configuración no secreta (ConfigMap)
-.github/workflows/     el check «Validar manifiestos»
+base/                    lo IGUAL en los 3 entornos
+  kustomization.yaml       qué archivos y QUÉ VERSIÓN DE LA IMAGEN (sha-…): lo que se promueve
+  galos-auth.yaml          el servicio de token: Deployment (sondas, recursos, seguridad) + Service
+  postgres.yaml            su base de laboratorio: StatefulSet + Service
+entornos/                lo PROPIO de cada entorno, en todas las ramas
+  dev/  qa/  prod/
+    kustomization.yaml     namespace y réplicas
+    valores.env            la configuración no secreta (ConfigMap): emisor del token, logs…
+.github/workflows/       el check «Validar manifiestos» (arma y revisa los 3 entornos)
 ```
 
-**Ver el YAML final** de un entorno: `kubectl kustomize entorno`.
+**Ver el YAML final** de un entorno: `kubectl kustomize entornos/qa`.
 
 ## Cómo se promueve una versión
 
-1. PR a `pre-develop` que cambia `newTag` en `entorno/kustomization.yaml` → Argo CD lo despliega solo en dev.
-2. PR de `pre-develop` a `develop` → *Sync* en QA.
-3. PR de `develop` a `master` → *Sync* en prod.
+1. **Dev:** un PR a `pre-develop` que cambia `newTag` en `base/kustomization.yaml` → Argo CD lo despliega solo en dev.
+2. **QA:** un PR de `pre-develop` a `develop` → *Sync* de `galos-auth-qa` en Argo CD.
+3. **Prod:** un PR de `develop` a `master` → *Sync* de `galos-auth-prod`.
 
-**⚠️ Al promover, `entorno/` no debe viajar** (namespace, réplicas, valores): revisa *Files changed* antes de fusionar.
+Fusiona siempre con **Create a merge commit** (no *Squash*): así git recuerda qué se promovió y el siguiente PR solo lleva lo nuevo.
+
+**Si el PR sale `BEHIND`** (la rama destino tiene algo que el origen no tiene), pulsa **Update branch**. Como los archivos de entorno son iguales en todas las ramas, no pisa nada.
+
+**Cambiar un valor de un entorno** (por ejemplo, la duración del token en prod): se cambia `entornos/prod/valores.env` en un PR a `pre-develop` y se promueve igual. Dev no cambia, porque Argo CD de dev solo lee `entornos/dev`.
 
 ## Lo que NO hay aquí: los secretos
 
 La contraseña de la base, la llave de firma y el acceso a GHCR **no están en git**. Los crea `galos-gitops/k8s/crear-secretos.sh` en cada namespace, y en la fase 4 los traerá Vault. El check falla si alguien añade un `Secret`.
 
-**El porqué completo:** `galos-bitacora/fases/03-kubernetes-y-argocd.md`.
+**El porqué completo:** `galos-bitacora/fases/03-kubernetes-y-argocd.md` y `galos-bitacora/decisiones/0013-los-tres-entornos-en-todas-las-ramas.md`.
