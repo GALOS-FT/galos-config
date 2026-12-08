@@ -6,7 +6,7 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
-namespace: galos-qa                  # en qué namespace se despliega todo
+namespace: galos-dev                 # en qué namespace se despliega todo
 
 resources:
   - ../base
@@ -33,4 +33,4 @@ configMapGenerator:
 # Una etiqueta para saber de qué entorno es cada objeto (sin tocar los selectores de los Deployments).
 labels:
   - pairs:
-      galos-ft.dev/entorno: qa
+      galos-ft.dev/entorno: dev
