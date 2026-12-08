@@ -19,7 +19,7 @@ resources:
 # Siempre un tag sha-… (inmutable): nunca 1.0.0-SNAPSHOT ni latest. Lo exige el check «Validar manifiestos».
 images:
   - name: ghcr.io/galos-ft/galos-auth-service
-    newTag: sha-015f318
+    newTag: sha-3deeefd
 
 # Etiquetas que se ponen en TODOS los objetos, para filtrarlos: kubectl get all -l app.kubernetes.io/part-of=galos-ft
 labels:
