@@ -53,6 +53,15 @@ spec:
               # Desde PostgreSQL 18, la imagen guarda los datos en /var/lib/postgresql/18/docker,
               # así que el disco se monta en /var/lib/postgresql (antes era …/data).
               mountPath: /var/lib/postgresql
+            # Los scripts de ARRANQUE (fase 4): la imagen de postgres ejecuta los .sql de esta carpeta
+            # UNA sola vez, cuando crea la base en un disco vacío. En un disco que ya tiene datos, no.
+            - name: arranque
+              mountPath: /docker-entrypoint-initdb.d
+              readOnly: true
+      volumes:
+        - name: arranque
+          configMap:
+            name: postgres-arranque
   # El disco: Kubernetes lo pide al crear el Pod y lo conserva aunque el Pod se borre.
   # En kind, lo da el "local-path-provisioner" (una carpeta dentro del nodo).
   volumeClaimTemplates:
@@ -63,6 +72,25 @@ spec:
         resources:
           requests:
             storage: 1Gi
+---
+# El rol DUEÑO de las tablas, para los usuarios TEMPORALES de Vault (fase 4, ADR 0014).
+#
+# Problema: si un usuario temporal crea una tabla (Flyway, al arrancar el servicio), la tabla es SUYA;
+# al caducar, Vault no podría borrarlo. Solución: galos_owner, un rol SIN login, es el dueño. Cada usuario
+# temporal es miembro y, al entrar, actúa como él (Vault hace "ALTER ROLE … SET role = galos_owner").
+# Así las tablas nunca son de un usuario que va a desaparecer.
+#
+# Solo se ejecuta al crear la base (disco vacío). En las bases que ya existían en la fase 3, lo mismo lo
+# hizo una vez galos-gitops/vault/configurar-vault.sh.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-arranque
+data:
+  01-galos-owner.sql: |
+    CREATE ROLE galos_owner NOLOGIN;
+    GRANT ALL ON SCHEMA public TO galos_owner;
+    GRANT CONNECT, TEMP ON DATABASE auth TO galos_owner;
 ---
 apiVersion: v1
 kind: Service
