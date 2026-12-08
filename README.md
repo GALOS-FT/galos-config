@@ -47,6 +47,6 @@ gh pr create --base develop --head retro-master-a-develop --title "Retro-fusión
 
 ## Lo que NO hay aquí: los secretos
 
-La contraseña de la base, la llave de firma y el acceso a GHCR **no están en git**. Los crea `galos-gitops/k8s/crear-secretos.sh` en cada namespace, y en la fase 4 los traerá Vault. El check falla si alguien añade un `Secret`.
+La contraseña de la base, la llave de firma y el acceso a GHCR **no están en git**: están en **Vault** (fase 4). Aquí solo está **dónde** está cada uno: `entornos/<entorno>/vault.yaml`, que lee el Vault Secrets Operator para escribir los Secrets en cada namespace. El servicio entra en la base con un **usuario temporal** (`galos-auth-db-app`), que Vault crea y borra. El check falla si alguien añade un `Secret`.
 
-**El porqué completo:** `galos-bitacora/fases/03-kubernetes-y-argocd.md` y `galos-bitacora/decisiones/0013-los-tres-entornos-en-todas-las-ramas.md`.
+**El porqué completo:** `galos-bitacora/fases/03-kubernetes-y-argocd.md`, `galos-bitacora/fases/04-vault.md`, `galos-bitacora/decisiones/0014-vault-y-secretos-dinamicos.md` y `galos-bitacora/decisiones/0013-los-tres-entornos-en-todas-las-ramas.md`.
