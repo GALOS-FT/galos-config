@@ -1,0 +1,48 @@
+# Comprueba que los manifiestos se pueden ARMAR antes de que Argo CD los aplique.
+# Si un PR rompe el YAML o el kustomization, este check falla y el PR no se puede fusionar
+# (reglas de rama en develop y master). Fase 3.
+name: Validar manifiestos
+
+on:
+  pull_request:
+    branches: [pre-develop, develop, master]
+  push:
+    branches: [pre-develop, develop, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read                     # solo leer el repo: mínimo permiso
+
+jobs:
+  validar:
+    name: Validar manifiestos
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Bajar el código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1 (fijada por SHA, como en el CI del servicio)
+
+      # kubectl con versión y huella fijadas: las mismas que en el Codespace (galos-gitops).
+      - name: Instalar kubectl v1.36.7
+        run: |
+          curl -fsSL -o kubectl https://dl.k8s.io/release/v1.36.7/bin/linux/amd64/kubectl
+          echo "b08f96b43904747897fe569b3c51056b00ddfc67847f6db1bf9fe0c9583a2d26  kubectl" | sha256sum -c
+          sudo install -m 0755 kubectl /usr/local/bin/kubectl
+
+      # Armar el YAML final del entorno. Si algo está mal escrito, falla aquí.
+      - name: Armar el entorno (kustomize)
+        run: kubectl kustomize entorno > todo.yaml
+
+      # Reglas propias, que un YAML válido no garantiza:
+      - name: Comprobar las reglas de GALOS-FT
+        run: |
+          set -e
+          # 1. La imagen siempre con tag sha-… (inmutable, ADR 0010), nunca SNAPSHOT ni latest.
+          grep -E "image: ghcr.io/galos-ft/.+:sha-[0-9a-f]{7}$" todo.yaml || { echo "❌ La imagen debe usar un tag sha-…"; exit 1; }
+          # 2. Ningún secreto en el repo: no se permiten objetos Secret (van fuera de git, ADR 0010).
+          if grep -qE "^kind: Secret$" todo.yaml; then echo "❌ Hay un Secret en el repo"; exit 1; fi
+          echo "✅ Reglas cumplidas"
+
+      - name: Resumen
+        run: |
+          echo "### Objetos que se desplegarían" >> "$GITHUB_STEP_SUMMARY"
+          grep -E "^kind:" todo.yaml | sort | uniq -c >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,143 @@
+# El servicio de token (galos-auth-service) en Kubernetes. Fase 3.
+#
+# Un DEPLOYMENT le dice a Kubernetes: «quiero N copias (Pods) de esta imagen, siempre». Si un Pod
+# muere, crea otro; si cambias la imagen, los va sustituyendo uno a uno sin cortar el servicio.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: galos-auth
+  labels:
+    app.kubernetes.io/name: galos-auth
+spec:
+  replicas: 1                        # cada entorno lo cambia en entorno/kustomization.yaml
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: galos-auth
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: galos-auth
+    spec:
+      # La imagen es PRIVADA (ADR 0011): Kubernetes entra en GHCR con este Secret (token read:packages).
+      # Lo crea galos-gitops/k8s/crear-secretos.sh. Si falta o caduca: ImagePullBackOff.
+      imagePullSecrets:
+        - name: ghcr-pull
+
+      # Seguridad del Pod entero. fsGroup=185: los volúmenes montados (la llave) pertenecen al GRUPO 185,
+      # así el usuario 185 puede leerlos aunque el archivo no sea suyo (clase 13.3, ahora en Kubernetes).
+      securityContext:
+        runAsNonRoot: true           # Kubernetes se NIEGA a arrancarlo si la imagen intenta correr como root
+        runAsUser: 185
+        fsGroup: 185
+        seccompProfile:
+          type: RuntimeDefault       # filtro de llamadas al sistema operativo: solo las habituales
+
+      # Un INITCONTAINER corre ANTES que el servicio, y hasta que no termina bien, el servicio no arranca.
+      # Este espera a que PostgreSQL acepte conexiones. Sin él, en el primer despliegue el servicio
+      # arrancaba antes que la base, Flyway fallaba ("Connection to postgres:5432 refused") y Kubernetes
+      # lo reiniciaba 2 veces hasta que la base estaba lista (visto en la prueba del 2026-12-07).
+      initContainers:
+        - name: esperar-postgres
+          image: postgres:18.7               # la misma imagen que la base: trae pg_isready, y ya está en el nodo
+          # -U auth -d auth son OBLIGATORIOS aquí: el contenedor corre como el usuario 185 (securityContext
+          # del Pod), que no tiene nombre dentro de la imagen de postgres. Sin -U, pg_isready no sabe con qué
+          # usuario presentarse y responde "no attempt" (código 3) para siempre (visto el 2026-12-07).
+          command: ["sh", "-c", "until pg_isready -h postgres -p 5432 -U auth -d auth -q; do echo 'esperando a postgres…'; sleep 2; done"]
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { memory: 32Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+
+      containers:
+        - name: galos-auth
+          # Sin tag aquí: lo pone cada entorno (images: newTag: sha-…). Inmutable, ADR 0010.
+          image: ghcr.io/galos-ft/galos-auth-service
+          ports:
+            - name: http
+              containerPort: 8080
+
+          # La CONFIGURACIÓN, sin reconstruir la imagen (12-factor):
+          #  - lo que no es secreto, del ConfigMap que arma cada entorno desde entorno/valores.env;
+          #  - lo secreto, de Secrets que NO están en git.
+          envFrom:
+            - configMapRef:
+                name: galos-auth-config
+          env:
+            - name: QUARKUS_DATASOURCE_JDBC_URL
+              value: jdbc:postgresql://postgres:5432/auth     # "postgres" = el Service de postgres.yaml, en el mismo namespace
+            - name: QUARKUS_DATASOURCE_USERNAME
+              value: auth
+            - name: QUARKUS_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: galos-auth-db
+                  key: password
+            - name: GALOS_TOKEN_LLAVE_PRIVADA
+              value: /llaves/firma.pem                       # el archivo montado más abajo
+
+          # Las SONDAS: Kubernetes pregunta al servicio cómo está (las de la fase 0, por fin con sentido).
+          startupProbe:                  # ¿ya arrancó? Mientras no, las otras dos no se miran.
+            httpGet: { path: /q/health/started, port: http }
+            periodSeconds: 2
+            failureThreshold: 30         # hasta 60 s para arrancar
+          livenessProbe:                 # ¿sigue vivo? Si falla 3 veces seguidas: Kubernetes REINICIA el contenedor.
+            httpGet: { path: /q/health/live, port: http }
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:                # ¿puede atender? (incluye la base) Si falla: deja de recibir tráfico, SIN reiniciar.
+            httpGet: { path: /q/health/ready, port: http }
+            periodSeconds: 5
+            failureThreshold: 3
+
+          # Los RECURSOS. requests = lo que se le reserva (para decidir en qué nodo cabe);
+          # limits = el máximo. Si pasa del límite de memoria, lo mata el sistema: OOMKilled.
+          # Sin límite de CPU, a propósito: un límite de CPU frena el arranque de Java sin ganar nada aquí.
+          resources:
+            requests:
+              cpu: 100m                  # 0,1 núcleos
+              memory: 256Mi
+            limits:
+              memory: 384Mi
+
+          # Seguridad del contenedor: sin escalar privilegios, sin capacidades especiales de Linux
+          # y con el disco de la imagen en SOLO LECTURA. Lo único escribible es /tmp (volumen de abajo).
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+
+          volumeMounts:
+            - name: llave
+              mountPath: /llaves
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+
+      volumes:
+        - name: llave
+          secret:
+            secretName: galos-auth-llave   # la llave de firma: la crea crear-secretos.sh, fuera de git
+            defaultMode: 0440              # lectura para el dueño y el GRUPO (185, por fsGroup); nada para los demás
+        - name: tmp
+          emptyDir: {}                     # una carpeta vacía que vive lo que vive el Pod
+---
+# Un SERVICE da un nombre fijo ("galos-auth") y reparte el tráfico entre los Pods que estén READY.
+# Los Pods cambian de IP al recrearse; el Service no.
+apiVersion: v1
+kind: Service
+metadata:
+  name: galos-auth
+  labels:
+    app.kubernetes.io/name: galos-auth
+spec:
+  selector:
+    app.kubernetes.io/name: galos-auth
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

@@ -1,0 +1,79 @@
+# La base de datos de LABORATORIO de cada entorno, dentro del clúster. Fase 3.
+#
+# ⚠️ En un banco, la base de producción NO va dentro de Kubernetes así: va en servidores o en un
+# servicio gestionado, con copias de seguridad y réplicas. Aquí es lo justo para aprender.
+#
+# Un STATEFULSET es como un Deployment, pero para cosas con DATOS: el Pod tiene nombre fijo
+# (postgres-0) y su propio disco (PersistentVolumeClaim), que NO se borra si el Pod muere.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  labels:
+    app.kubernetes.io/name: postgres
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: postgres
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: postgres
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:18.7               # la misma versión que en las pruebas (fase 1)
+          ports:
+            - name: postgres
+              containerPort: 5432
+          env:
+            - name: POSTGRES_USER
+              value: auth
+            - name: POSTGRES_DB
+              value: auth
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: galos-auth-db        # el MISMO Secret que usa el servicio: así coinciden
+                  key: password
+          readinessProbe:                    # ¿acepta conexiones? pg_isready es la herramienta de PostgreSQL para eso
+            exec:
+              command: ["pg_isready", "-U", "auth", "-d", "auth"]
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          volumeMounts:
+            - name: datos
+              # Desde PostgreSQL 18, la imagen guarda los datos en /var/lib/postgresql/18/docker,
+              # así que el disco se monta en /var/lib/postgresql (antes era …/data).
+              mountPath: /var/lib/postgresql
+  # El disco: Kubernetes lo pide al crear el Pod y lo conserva aunque el Pod se borre.
+  # En kind, lo da el "local-path-provisioner" (una carpeta dentro del nodo).
+  volumeClaimTemplates:
+    - metadata:
+        name: datos
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres                             # el nombre que usa la URL del servicio: jdbc:postgresql://postgres:5432/auth
+  labels:
+    app.kubernetes.io/name: postgres
+spec:
+  selector:
+    app.kubernetes.io/name: postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
