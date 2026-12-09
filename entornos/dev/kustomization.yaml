@@ -34,3 +34,7 @@ configMapGenerator:
 labels:
   - pairs:
       galos-ft.dev/entorno: dev
+      
+# Caso 1 (ejercicio): una variable secreta nueva, solo en dev.
+patches:
+  - path: avisos-patch.yaml

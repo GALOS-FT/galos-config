@@ -109,3 +109,19 @@ spec:
   rolloutRestartTargets:
     - kind: Deployment
       name: galos-auth
+
+---
+# La llave del servicio de avisos (ficticio). Vault: galos/dev/avisos, campo api-key.
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultStaticSecret
+metadata:
+  name: galos-auth-avisos
+spec:
+  vaultAuthRef: galos-vault          # entra con la identidad de dev (rol galos-auth-dev)
+  mount: galos
+  type: kv-v2
+  path: dev/avisos
+  refreshAfter: 5m                   # si cambia en Vault, el Secret cambia en 5 min como mucho
+  destination:
+    name: galos-auth-avisos          # el Secret que crea
+    create: true
