@@ -1,0 +1,16 @@
+# SOLO en dev, galos-auth recibe GALOS_AVISOS_API_KEY desde el Secret galos-auth-avisos.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: galos-auth
+spec:
+  template:
+    spec:
+      containers:
+        - name: galos-auth           # Kustomize junta por nombre: añade, no sustituye
+          env:
+            - name: GALOS_AVISOS_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: galos-auth-avisos
+                  key: api-key
